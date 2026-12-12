@@ -1,0 +1,1 @@
+# Read [`docs/`](/docs/) for how to run and test all the milestones
