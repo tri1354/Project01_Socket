@@ -1,24 +1,21 @@
 """
-Console with a protected input line (assignment section 4.3, option b).
+Console giữ nguyên dòng đang gõ khi có tin nhắn đến (mục 4.3 của đề, cách b).
 
-The last line of the terminal is always the input line:
+Dòng cuối màn hình luôn là dòng nhập; mọi thứ khác được in phía trên:
 
-    [Minh] ok, which part?          <- messages are printed above
-    [slides.pdf 42%] > you can che  <- status + prompt + text being typed
+    [Minh] ok, which part?            <- tin nhắn in phía trên
+    [-> Minh: a.pdf 42%] > you can che   <- tiến độ + dấu nhắc + chữ đang gõ
 
-How it works:
-  - The main thread reads ONE key at a time (msvcrt on Windows,
-    raw/cbreak mode on Linux/macOS) and keeps the typed text in `buffer`.
-  - Any thread that wants to print calls Console.print(). Under
-    `self.lock` it:
-        1. erases the input line   ("\\r" + "\\033[K")
-        2. prints the message + newline
-        3. redraws status + "> " + buffer  (typed text is not lost)
-  - The lock guarantees two threads never write to the screen at once.
+Cách làm:
+  - Main thread đọc TỪNG PHÍM và giữ chữ đã gõ trong self.buffer.
+  - Thread nào muốn in thì gọi Console.print(). Hàm này giữ self.lock và:
+        1. xóa dòng nhập            ("\\r" + "\\033[K")
+        2. in tin nhắn + xuống dòng
+        3. vẽ lại "> " + buffer      (chữ gõ dở không bị mất)
+  - Khóa self.lock đảm bảo 2 thread không bao giờ in cùng lúc.
 
-If stdin/stdout is not a real terminal (piped input, IDE "Run" window,
-automated tests), the console falls back to plain line-based input().
-No third-party library is needed.
+Nếu không chạy trong terminal thật (ví dụ chạy test tự động bằng pipe),
+console chuyển sang đọc từng dòng bình thường.
 """
 
 import codecs
@@ -27,12 +24,15 @@ import shutil
 import sys
 import threading
 
-
-CLEAR_LINE = "\r\033[K"   # go to start of line + erase to end of line
+# "\r" đưa con trỏ về đầu dòng, "\033[K" (mã ANSI) xóa tới cuối dòng
+CLEAR_LINE = "\r\033[K"
+# Dấu nhắc nhập lệnh
 PROMPT = "> "
 
+# Windows: thư viện msvcrt đọc 1 phím không cần Enter
 if os.name == "nt":
     import msvcrt
+# Linux/macOS: dùng termios/tty để tắt chế độ đọc theo dòng
 else:
     import select
     import termios
@@ -41,197 +41,170 @@ else:
 
 class Console:
     def __init__(self):
+        # Khóa màn hình: tại một thời điểm chỉ một thread được in
         self.lock = threading.RLock()
-        self.buffer = ""                 # text typed so far
-        self.statuses = {}               # key -> short status text
+        # Chữ người dùng đã gõ nhưng chưa bấm Enter
+        self.buffer = ""
+        # Các dòng trạng thái ngắn (tiến độ file): mã -> chuỗi
+        self.statuses = {}
+        # True nếu đang chạy trong terminal thật
         self.interactive = sys.stdin.isatty() and sys.stdout.isatty()
-        self._old_term = None
-        self._decoder = None
+        # Cài đặt terminal cũ (Linux) để khôi phục khi thoát
+        self.old_settings = None
+        # Bộ giải mã UTF-8 từng byte (Linux), để gõ được tiếng Việt
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
 
-    # --------------------------------------------------
-    # Terminal setup / restore
-    # --------------------------------------------------
+    # ------------------------------------------------------------
+    # Bật / tắt chế độ đọc từng phím
+    # ------------------------------------------------------------
 
     def start(self):
+        # Không phải terminal thật -> không cần làm gì
         if not self.interactive:
             return
-
+        # Windows: lệnh rỗng này bật hỗ trợ mã ANSI trong cửa sổ console
         if os.name == "nt":
-            os.system("")        # enables ANSI escape codes in Windows console
+            os.system("")
+        # Linux/macOS: lưu cài đặt cũ rồi bật chế độ cbreak
         else:
-            fd = sys.stdin.fileno()
-            self._old_term = termios.tcgetattr(fd)
-            tty.setcbreak(fd)    # keys arrive one by one, no echo
-            self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
-
+            self.old_settings = termios.tcgetattr(sys.stdin.fileno())
+            # cbreak: mỗi phím tới ngay, không hiện lên màn hình (mình tự vẽ)
+            tty.setcbreak(sys.stdin.fileno())
+        # Vẽ dấu nhắc lần đầu
         with self.lock:
-            self._redraw_input()
+            self.redraw_input()
 
     def stop(self):
+        # Không phải terminal thật -> không cần làm gì
         if not self.interactive:
             return
-
+        # Xóa dòng nhập; từ giờ in kiểu bình thường
         with self.lock:
             sys.stdout.write(CLEAR_LINE)
             sys.stdout.flush()
-            self.interactive = False     # later prints are plain lines
+            self.interactive = False
+        # Linux/macOS: trả terminal về như cũ
+        if self.old_settings is not None:
+            termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, self.old_settings)
 
-        if self._old_term is not None:
-            termios.tcsetattr(
-                sys.stdin.fileno(),
-                termios.TCSADRAIN,
-                self._old_term
-            )
-            self._old_term = None
-
-    # --------------------------------------------------
-    # Output (safe to call from any thread)
-    # --------------------------------------------------
+    # ------------------------------------------------------------
+    # In ra màn hình (gọi được từ BẤT KỲ thread nào)
+    # ------------------------------------------------------------
 
     def print(self, text):
+        # Giữ khóa để không thread nào chen vào giữa
         with self.lock:
+            # Không phải terminal thật -> print bình thường
             if not self.interactive:
                 print(text, flush=True)
                 return
-
-            sys.stdout.write(CLEAR_LINE)       # 1. erase input line
-            sys.stdout.write(text + "\n")      # 2. print the message
-            self._redraw_input()               # 3. redraw prompt + text
+            # Bước 1: xóa dòng nhập hiện tại
+            sys.stdout.write(CLEAR_LINE)
+            # Bước 2: in tin nhắn rồi xuống dòng
+            sys.stdout.write(text + "\n")
+            # Bước 3: vẽ lại dấu nhắc + chữ đang gõ
+            self.redraw_input()
 
     def set_status(self, key, text):
-        """Show a short status (e.g. file progress) in front of the prompt."""
-
+        """Hiện một trạng thái ngắn trước dấu nhắc (tiến độ file)."""
         with self.lock:
+            # Lưu/cập nhật trạng thái
             self.statuses[key] = text
-
+            # Vẽ lại để thấy ngay
             if self.interactive:
-                self._redraw_input()
+                self.redraw_input()
 
     def clear_status(self, key):
+        """Xóa trạng thái khi truyền file xong."""
         with self.lock:
+            # Xóa nếu có
             self.statuses.pop(key, None)
-
+            # Vẽ lại
             if self.interactive:
-                self._redraw_input()
+                self.redraw_input()
 
-    def _prefix(self):
-        if not self.statuses:
-            return PROMPT
-
-        return "[" + " | ".join(self.statuses.values()) + "] " + PROMPT
-
-    def _redraw_input(self):
-        """Redraw the input line. Caller must hold self.lock."""
-
-        prefix = self._prefix()
-        columns = shutil.get_terminal_size((80, 24)).columns
-        room = max(10, columns - len(prefix) - 1)
-
-        visible = self.buffer
-
-        # Keep the input on ONE screen line: if the text is longer than
-        # the terminal, only show its end (horizontal scrolling).
-        if len(visible) > room:
-            visible = "<" + visible[-(room - 1):]
-
+    def redraw_input(self):
+        """Vẽ lại dòng nhập. Người gọi PHẢI đang giữ self.lock."""
+        # Ghép các trạng thái: "[-> Minh: a.pdf 42%] > "
+        prefix = PROMPT
+        if self.statuses:
+            prefix = "[" + " | ".join(self.statuses.values()) + "] " + PROMPT
+        # Bề ngang terminal (mặc định 80 nếu không đọc được)
+        width = shutil.get_terminal_size((80, 24)).columns
+        # Số ký tự còn chỗ cho chữ đang gõ (ít nhất 10)
+        room = max(10, width - len(prefix) - 1)
+        # Chữ dài quá 1 dòng -> chỉ hiện phần cuối, để dòng nhập không bị xuống dòng
+        visible = self.buffer if len(self.buffer) <= room else "<" + self.buffer[-(room - 1):]
+        # Xóa dòng rồi vẽ: trạng thái + dấu nhắc + chữ đang gõ
         sys.stdout.write(CLEAR_LINE + prefix + visible)
+        # Đẩy ra màn hình ngay
         sys.stdout.flush()
 
-    # --------------------------------------------------
-    # Input (main thread only)
-    # --------------------------------------------------
+    # ------------------------------------------------------------
+    # Đọc một dòng lệnh (CHỈ main thread gọi)
+    # ------------------------------------------------------------
 
     def read_line(self):
-        """
-        Return one line typed by the user, or None on EOF / Ctrl+C / Ctrl+D.
-        """
-
+        """Trả về dòng người dùng gõ; None nếu Ctrl+C / Ctrl+D / hết input."""
+        # Không phải terminal thật: đọc cả dòng như input()
         if not self.interactive:
             line = sys.stdin.readline()
-
-            if not line:
-                return None
-
-            return line.rstrip("\r\n")
-
+            # Chuỗi rỗng = hết input
+            return line.rstrip("\r\n") if line else None
+        # Terminal thật: đọc từng phím
         while True:
-            key = self._get_key()
-
+            # Chờ một phím (None = phím đặc biệt như mũi tên, bỏ qua)
+            key = self.get_key()
             if key is None:
                 continue
-
+            # Sửa buffer dưới khóa (thread khác có thể đang vẽ lại buffer)
             with self.lock:
-                if key in ("\r", "\n"):             # Enter -> return line
-                    line = self.buffer
-                    self.buffer = ""
-                    self._redraw_input()
+                # Enter: trả dòng đã gõ, làm trống buffer
+                if key in ("\r", "\n"):
+                    line, self.buffer = self.buffer, ""
+                    self.redraw_input()
                     return line
-
-                if key in ("\x03",):                # Ctrl+C (Windows)
+                # Ctrl+C (Windows) hoặc Ctrl+D (Linux): thoát
+                if key in ("\x03", "\x04"):
                     return None
-
-                if key == "\x04":                   # Ctrl+D
-                    if not self.buffer:
-                        return None
-                    continue
-
-                if key in ("\b", "\x7f"):           # Backspace
+                # Backspace: xóa ký tự cuối
+                if key in ("\b", "\x7f"):
                     self.buffer = self.buffer[:-1]
-
-                elif key == "\x15":                 # Ctrl+U: clear line
-                    self.buffer = ""
-
+                # Ký tự in được (chữ, số, dấu, tiếng Việt): thêm vào buffer
                 elif key.isprintable():
                     self.buffer += key
+                # Vẽ lại dòng nhập sau khi buffer thay đổi
+                self.redraw_input()
 
-                else:
-                    continue
-
-                self._redraw_input()
-
-    if os.name == "nt":
-        def _get_key(self):
+    def get_key(self):
+        """Đọc 1 phím, không cần Enter. Trả về None với phím đặc biệt."""
+        # Windows
+        if os.name == "nt":
+            # getwch() trả về 1 ký tự Unicode
             ch = msvcrt.getwch()
-
-            if ch in ("\x00", "\xe0"):   # arrow / function keys: 2 codes
-                msvcrt.getwch()          # read and ignore the second one
+            # Mũi tên / F1..F12 gửi 2 mã: mã đầu là \x00 hoặc \xe0
+            if ch in ("\x00", "\xe0"):
+                # Đọc và bỏ mã thứ hai
+                msvcrt.getwch()
                 return None
-
             return ch
-
-    else:
-        def _get_key(self):
-            fd = sys.stdin.fileno()
-
-            # Read raw bytes and decode UTF-8 ourselves, so multi-byte
-            # characters (e.g. Vietnamese) arrive as one character.
-            while True:
-                data = os.read(fd, 1)
-
-                if not data:
-                    return "\x04"        # EOF behaves like Ctrl+D
-
-                ch = self._decoder.decode(data)
-
-                if ch:
-                    break
-
-            if ch == "\x1b":
-                # Escape sequence (arrows, Delete, ...): consume and ignore.
-                first = True
-
-                while select.select([fd], [], [], 0.02)[0]:
-                    tail = os.read(fd, 1)
-
-                    if first and tail in (b"[", b"O"):
-                        first = False
-                        continue
-
-                    if not tail or tail.isalpha() or tail == b"~":
-                        break
-
-                    first = False
-
-                return None
-
-            return ch
+        # Linux/macOS: đọc từng byte, ghép thành ký tự UTF-8
+        fd = sys.stdin.fileno()
+        while True:
+            # Đọc 1 byte thô
+            byte = os.read(fd, 1)
+            # Hết input -> coi như Ctrl+D
+            if not byte:
+                return "\x04"
+            # Bộ giải mã trả về "" khi chưa đủ byte của 1 ký tự (ví dụ chữ "ạ" có 3 byte)
+            ch = self.decoder.decode(byte)
+            if ch:
+                break
+        # Phím mũi tên gửi chuỗi ESC [ A ... -> đọc bỏ các byte còn lại
+        if ch == "\x1b":
+            # Còn byte đang chờ trong 20 ms thì đọc bỏ
+            while select.select([fd], [], [], 0.02)[0]:
+                os.read(fd, 1)
+            return None
+        # Ký tự bình thường
+        return ch

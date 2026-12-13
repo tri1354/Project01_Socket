@@ -92,7 +92,8 @@ tcp/protocol.py         Framing: MSG / BYE frames, recv_exact(), header lines
 tcp/file_transfer.py    FILE header, sending/receiving file bytes, safe file names
 tcp/tcp_server.py, tcp/tcp_client.py, udp/udp_sender.py, udp/udp_receiver.py
                         Milestone 1 demos (echo server/client, UDP send/receive)
-docs/                   Notes for each milestone, Wireshark guide
+docs/                   Notes for each milestone, Wireshark guide,
+                        on_tap_viet_lai.md (core of each feature in ~10-15 lines, for the oral exam)
 ```
 
 ## 6. Thread model
