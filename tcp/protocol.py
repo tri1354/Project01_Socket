@@ -1,7 +1,25 @@
-import socket
+"""
+Application-layer protocol over TCP.
 
+Every TCP connection starts with ONE header line (ends with "\\n") that
+says what the connection is for:
+
+    Chat connection:  HELLO|<name>|<tcp_port>\\n
+    File connection:  FILE|<name>|<tcp_port>|<filename>|<size_in_bytes>\\n
+                      <exactly size_in_bytes raw bytes>
+                      receiver answers: OK\\n   or   ERR|<reason>\\n
+
+After HELLO, the chat connection carries frames (TCP is a byte stream,
+so every frame has a header telling the receiver how much to read):
+
+    MSG|<byte_length>|<UTF-8 text>
+    BYE|
+"""
 
 BUFFER_SIZE = 4096
+
+MAX_HEADER_LINE = 1024          # bytes, for HELLO / FILE / OK lines
+MAX_MESSAGE_BYTES = 64 * 1024   # one chat message (one line of text)
 
 
 def recv_exact(sock, size):
@@ -25,10 +43,10 @@ def recv_exact(sock, size):
     return bytes(data)
 
 
-def recv_until(sock, delimiter=b"|"):
+def recv_until(sock, delimiter=b"|", limit=64):
     """
-    Receive bytes until the delimiter is found.
-    Used to read protocol header fields.
+    Receive bytes until the delimiter is found (delimiter not included).
+    Reads 1 byte at a time so we never consume bytes of the next field.
     """
 
     data = bytearray()
@@ -44,8 +62,23 @@ def recv_until(sock, delimiter=b"|"):
 
         data.extend(chunk)
 
-        if len(data) > 64:
+        if len(data) > limit:
             raise ValueError("Protocol header is too long.")
+
+
+def recv_line(sock):
+    """Receive one header line ending with '\\n' and decode it."""
+
+    raw = recv_until(sock, b"\n", MAX_HEADER_LINE)
+
+    try:
+        return raw.decode("utf-8").rstrip("\r")
+    except UnicodeDecodeError as error:
+        raise ValueError("Header is not valid UTF-8.") from error
+
+
+def send_line(sock, line):
+    sock.sendall((line + "\n").encode("utf-8"))
 
 
 def send_message(sock, message, send_lock):
@@ -57,6 +90,11 @@ def send_message(sock, message, send_lock):
     """
 
     payload = message.encode("utf-8")
+
+    if len(payload) > MAX_MESSAGE_BYTES:
+        raise ValueError(
+            f"Message is too long (max {MAX_MESSAGE_BYTES} bytes)."
+        )
 
     header = f"MSG|{len(payload)}|".encode("ascii")
 
@@ -91,12 +129,15 @@ def receive_frame(sock):
         except ValueError as error:
             raise ValueError("Invalid message length.") from error
 
-        if message_length < 0:
-            raise ValueError("Message length cannot be negative.")
+        if not 0 <= message_length <= MAX_MESSAGE_BYTES:
+            raise ValueError(f"Invalid message length: {message_length}")
 
         payload = recv_exact(sock, message_length)
 
-        return "MSG", payload.decode("utf-8")
+        try:
+            return "MSG", payload.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise ValueError("Message is not valid UTF-8.") from error
 
     if message_type == b"BYE":
         return "BYE", None
