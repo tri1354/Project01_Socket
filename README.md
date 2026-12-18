@@ -83,6 +83,44 @@ Example:
 
 ## 5. Project structure
 
+```
+Project01_Socket/
+│
+├── main.py
+├── README.md
+├── requirements.txt
+├── .gitignore
+│
+├── tcp/
+│   ├── __init__.py
+│   ├── chat_node.py
+│   ├── file_transfer.py
+│   ├── protocol.py
+│   │
+│   ├── tcp_client.py          [Archive]
+│   └── tcp_server.py          [Archive]
+│
+├── udp/
+│   ├── __init__.py
+│   ├── peer_discovery.py
+│   │
+│   ├── udp_sender.py          [Archive]
+│   └── udp_receiver.py        [Archive]
+│
+├── ui/
+│   ├── __init__.py
+│   └── console.py
+│
+└── docs/
+    ├── milestone1.md
+    ├── milestone2.md
+    ├── milestone3.md
+    ├── milestone4.md
+    ├── milestone5.md
+    ├── wireshark.md
+    └── on_tap_viet_lai.md
+```
+
 ```text
 main.py                 Application: commands, current partner, histories, unread counts
 ui/console.py           Input line that survives incoming messages (manual redraw, option b)

@@ -23,9 +23,3 @@ The full list of handled errors and the test cases are in the [README](../README
 - Silent connection closed after 5.0 s; `MSG|999999999|` rejected
 - Simultaneous `/chat` in both directions: 15/15 runs end with exactly one working connection
 - UI tested in a real (pseudo) terminal: half-typed text preserved, Vietnamese input, Backspace, arrow keys ignored, progress shown in the prompt
-
-## 3. Remaining deliverables
-
-- [ ] Wireshark screenshots: see [wireshark.md](wireshark.md)
-- [ ] Report (5-10 pages): architecture, thread model, protocol, problems and solutions
-- [ ] Live demo on at least two computers (10 minutes)
