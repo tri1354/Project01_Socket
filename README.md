@@ -4,7 +4,7 @@ Peer-to-peer console chat for a local network, built with the Python socket API 
 Every user runs the same program. It discovers other users with **UDP broadcast**,
 chats and sends files over **TCP**, and keeps the input line intact while messages arrive.
 
-| Job | Protocol | Why |
+| Job | Protocol | Why |   
 |---|---|---|
 | Discovery and online status | UDP broadcast, port 9999 | Fast and connectionless; losing one packet is fine because another comes 3 s later |
 | Chat messages | TCP (one connection per peer) | Reliable and ordered |
